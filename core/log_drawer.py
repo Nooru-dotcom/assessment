@@ -58,8 +58,8 @@ def draw_schedule_on_log(schedule_blocks, start_date):
             cur_time = chunk_end
             
     images = []
-    base_dir = os.path.dirname(os.path.dirname(__file__))
-    img_path = os.path.join(base_dir, 'assets', 'blank-paper-log.png')
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    img_path = os.path.join(project_root, 'backend', 'assets', 'blank-paper-log.png')
     
     for day_str, blocks in days.items():
         if not os.path.exists(img_path):
