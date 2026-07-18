@@ -1,89 +1,260 @@
-<div align="center">
+# 🚛 SpotterLog
 
-# 🚚 SpotterLog
+**Automated Hours-of-Service (HOS) Compliance & ELD Log Generation**
 
-**Automated Hours-of-Service (HOS) Compliance & ELD Log Generator**
+SpotterLog takes a driver's current location, pickup point, and drop-off point, plans the route, simulates FMCSA Hours-of-Service rules against that route, and generates the resulting duty-status schedule and paper log images — automatically.
 
-Plan a route. Get an FMCSA-compliant duty log — automatically.
-
-[![Django](https://img.shields.io/badge/Django-5.2-092E20?logo=django&logoColor=white)](https://www.djangoproject.com/)
-[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Vite](https://img.shields.io/badge/Vite-Frontend-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
-[![DRF](https://img.shields.io/badge/Django%20REST%20Framework-API-red)](https://www.django-rest-framework.org/)
-
-</div>
-
----
-
-## 📖 What is this?
-
-SpotterLog is a full-stack web app built for property-carrying commercial truck drivers operating under the **70hrs/8days** FMCSA cycle.
-
-Give it three locations — where you are, where you're picking up, and where you're dropping off — plus how many hours you've already used in your current cycle. It will:
-
-1. 📍 **Geocode** all three locations into coordinates
-2. 🗺️ **Calculate the real driving route** between them (distance + duration)
-3. ⏱️ **Simulate your entire trip hour-by-hour** against real HOS rules — inserting mandatory breaks, rest periods, and restarts exactly where the law requires them
-4. 🖼️ **Draw the resulting duty status onto an actual ELD-style paper log graph** and hand you back a ready-to-use image
-
-No manual math, no guessing when your 14-hour clock runs out mid-route — the engine works it out for you.
+<p align="left">
+  <img alt="Django" src="https://img.shields.io/badge/Backend-Django%205.2-092E20?style=flat-square&logo=django&logoColor=white">
+  <img alt="DRF" src="https://img.shields.io/badge/API-Django%20REST%20Framework-red?style=flat-square">
+  <img alt="React" src="https://img.shields.io/badge/Frontend-React%2019-61DAFB?style=flat-square&logo=react&logoColor=black">
+  <img alt="Vite" src="https://img.shields.io/badge/Bundler-Vite-646CFF?style=flat-square&logo=vite&logoColor=white">
+  <img alt="License" src="https://img.shields.io/badge/License-MIT-green?style=flat-square">
+</p>
 
 ---
 
-## 🧠 How the HOS simulation works
+## 🌐 Live Demo
 
-The core of this project is `core/hos_engine.py` — a rule-based simulator that walks through your trip in precise fractional-hour chunks and enforces these federal driving rules:
+| | |
+|---|---|
+| **Frontend** | [spotterassesment.netlify.app](https://spotterassesment.netlify.app) |
+| **Backend API** | [nooru.pythonanywhere.com](https://nooru.pythonanywhere.com) |
 
-| Rule | Limit | What happens when hit |
+Just open the frontend link, enter a current location, pickup, drop-off, and cycle hours used — no local setup required to try it out.
+
+---
+
+## 📑 Table of Contents
+
+- [What It Does](#-what-it-does)
+- [How It Works](#-how-it-works)
+- [Tech Stack](#-tech-stack)
+- [Project Structure](#-project-structure)
+- [Getting Started (Local Development)](#-getting-started-local-development)
+  - [Backend Setup](#backend-setup)
+  - [Frontend Setup](#frontend-setup)
+- [Deployment](#-deployment)
+- [API Reference](#-api-reference)
+- [HOS Rules Implemented](#-hos-rules-implemented)
+- [Known Limitations](#-known-limitations--things-to-fix)
+- [Contributing](#-contributing)
+
+---
+
+## 🎯 What It Does
+
+A driver enters three locations and how many hours of their 70-hour/8-day cycle they've already used. SpotterLog then:
+
+1. **Geocodes** all three locations to coordinates
+2. **Calculates a route** (current → pickup → drop-off) with real distance and duration
+3. **Simulates the trip minute-by-minute** against FMCSA Hours-of-Service regulations, automatically inserting rest breaks, 30-minute breaks, and fuel stops wherever the rules require them
+4. **Generates a duty-status schedule** (Off Duty / Sleeper Berth / Driving / On Duty Not Driving) with exact timestamps
+5. **Draws ELD-style paper log images** for each day of the trip
+6. **Renders the route on an interactive map** in the browser
+
+<details>
+<summary><strong>▶ Example request/response flow (click to expand)</strong></summary>
+
+```
+Current Location:  Los Angeles, CA
+Pickup Location:   Phoenix, AZ
+Dropoff Location:  Dallas, TX
+Cycle Used:        45 hrs
+        │
+        ▼
+ geocode() × 3  →  get_route()  →  generate_schedule()  →  draw_schedule_on_log()
+        │                                                          │
+        ▼                                                          ▼
+  Map with route polyline                          Paper-log images returned to frontend
+```
+
+</details>
+
+---
+
+## ⚙️ How It Works
+
+```mermaid
+flowchart LR
+    A[React Frontend<br/>Netlify] -- POST /api/route-log/ --> B[Django REST API<br/>PythonAnywhere]
+    B --> C[services.geocode<br/>Nominatim/OSM]
+    B --> D[services.get_route<br/>OSRM]
+    C --> E[hos_engine.generate_schedule]
+    D --> E
+    E --> F[log_drawer.draw_schedule_on_log]
+    F --> G[JSON response:<br/>route + schedule + log images]
+    G --> A
+```
+
+| Stage | Module | Responsibility |
 |---|---|---|
-| 🛞 **Driving window** | 11 hrs driving since last rest | Forces a 10-hour off-duty rest |
-| ⏰ **Shift window** | 14 hrs on-duty since last rest | Forces a 10-hour off-duty rest |
-| ☕ **Break requirement** | 8 hrs driving since last break | Forces a 30-minute break |
-| 📅 **Cycle limit** | 70 hrs on-duty in 8 days | Forces a 34-hour restart |
-| ⛽ **Fuel stop** | Every 1,000 miles | Inserts a 30-minute fuel stop |
-
-The simulator also automatically books **1 hour for pickup** and **1 hour for dropoff** as on-duty (non-driving) time, matching real dispatch behavior.
-
-Every time a limit is hit mid-drive, the simulator doesn't just stop — it inserts the correct rest/break block, resets the relevant clock(s), and keeps simulating the remaining distance from there. The result is a complete, realistic multi-day duty schedule if the trip requires one.
+| Geocoding | `core/services.py` → `geocode()` | Converts a location string into `(lat, lon)` via the **Nominatim** API |
+| Routing | `core/services.py` → `get_route()` | Gets distance, duration, and route geometry via the **OSRM** public routing API |
+| HOS Simulation | `core/hos_engine.py` → `HOSSimulator` | Walks the route hour-by-hour, enforcing the 11h/14h/70h/8h/30-min/fuel rules and inserting rest periods automatically |
+| Log Rendering | `core/log_drawer.py` | Draws the simulated schedule onto an ELD-style grid image using Pillow |
+| API Layer | `core/views.py` → `RouteLogView` | Single `POST` endpoint tying the above together |
+| Frontend | `frontend/src/App.jsx`, `Map.jsx` | Trip form, results panel, and Leaflet map |
 
 ---
 
-## 🏗️ Architecture
-┌───────────────────────┐         ┌────────────────────────────────────┐
-│    React Frontend      │  POST   │        Django REST Backend          │
-│    (Vite + Leaflet)    │ ──────► │                                      │
-│                          │  JSON   │  1. services.geocode()              │
-│  Trip form:              │ ◄────── │     → OpenStreetMap Nominatim       │
-│   - current location    │         │  2. services.get_route()            │
-│   - pickup location     │         │     → OSRM routing engine           │
-│   - dropoff location    │         │  3. hos_engine.generate_schedule()  │
-│   - cycle hrs used      │         │     → simulates the full trip       │
-│                          │         │  4. log_drawer.draw_schedule()      │
-│  Renders:                │         │     → draws ELD log as PNG(s)       │
-│   - interactive map     │         │                                      │
-│   - duty schedule       │         │  Returns: route geometry, duty      │
-│   - ELD log image(s)    │         │  schedule, base64 log images        │
-└───────────────────────┘         └────────────────────────────────────┘
+## 🧰 Tech Stack
 
-**Backend** (`backend/`, `core/`)
-- `backend/settings.py` — Django project config (env-driven for secrets/CORS/hosts)
-- `core/views.py` — `RouteLogView`, the single API endpoint that orchestrates the whole flow
-- `core/services.py` — talks to external APIs (Nominatim for geocoding, OSRM for routing)
-- `core/hos_engine.py` — the HOS rules simulator described above
-- `core/log_drawer.py` — renders the computed schedule onto a paper-log-style image using Pillow
+**Backend**
+- Django 5.2 + Django REST Framework
+- `django-cors-headers` (CORS configured for the deployed Netlify origin)
+- `python-dotenv` (loads environment variables locally)
+- `whitenoise` (serves static files in production)
+- `gunicorn` (production WSGI server)
+- Pillow (log image generation)
+- `requests` (external API calls)
+- SQLite (default database)
 
-**Frontend** (`frontend/`)
-- `src/App.jsx` — trip form, results display, API calls
-- `src/components/Map.jsx` — interactive route map
-- Built with Vite + React, styled with plain CSS
+**Frontend**
+- React 19 + Vite
+- `axios` for API calls
+- `react-leaflet` / `leaflet` for the interactive map
+- `oxlint` for linting
+
+**External APIs**
+- [Nominatim (OpenStreetMap)](https://nominatim.openstreetmap.org/) — geocoding
+- [OSRM](http://router.project-osrm.org/) — routing
+
+**Hosting**
+- Frontend: **Netlify** (`netlify.toml` at repo root)
+- Backend: **PythonAnywhere**
 
 ---
 
-## 🔌 API
+## 📁 Project Structure
+
+```
+assessment/
+├── backend/                 # Django project config
+│   ├── settings.py          # Env-driven SECRET_KEY, DEBUG, ALLOWED_HOSTS, CORS
+│   ├── urls.py
+│   ├── assets/               # blank-paper-log.png template used by log_drawer.py
+│   └── wsgi.py / asgi.py
+├── core/                    # Main Django app
+│   ├── views.py             # RouteLogView (POST /api/route-log/)
+│   ├── services.py          # geocode() + get_route()
+│   ├── hos_engine.py        # HOSSimulator — the HOS rules engine
+│   ├── log_drawer.py        # Paper log image generation
+│   ├── models.py
+│   └── migrations/
+├── frontend/                 # React + Vite app
+│   └── src/
+│       ├── App.jsx           # Trip form + results
+│       └── components/
+│           └── Map.jsx       # Leaflet route map
+├── manage.py
+├── requirements.txt
+├── netlify.toml              # Netlify build config (frontend subfolder + SPA redirects)
+├── render.yaml                # Alternate deployment config
+├── .env.example
+└── README.md
+```
+
+---
+
+## 🚀 Getting Started (Local Development)
+
+### Backend Setup
+
+<details open>
+<summary><strong>1. Create and activate a virtual environment</strong></summary>
+
+```bash
+python -m venv venv
+
+# Windows
+venv\Scripts\activate
+
+# macOS/Linux
+source venv/bin/activate
+```
+</details>
+
+<details open>
+<summary><strong>2. Install dependencies</strong></summary>
+
+```bash
+pip install -r requirements.txt
+```
+</details>
+
+<details open>
+<summary><strong>3. Set up environment variables</strong></summary>
+
+Copy `.env.example` to `.env` and fill in your own values (secret key, allowed hosts, CORS origins):
+
+```bash
+copy .env.example .env      # Windows
+cp .env.example .env         # macOS/Linux
+```
+</details>
+
+<details open>
+<summary><strong>4. Run migrations</strong></summary>
+
+```bash
+python manage.py migrate
+```
+</details>
+
+<details open>
+<summary><strong>5. Start the server</strong></summary>
+
+```bash
+python manage.py runserver 8001
+```
+
+> The frontend defaults to calling the API on port **8001** unless `VITE_API_URL` is set — see Frontend Setup below.
+</details>
+
+### Frontend Setup
+
+```bash
+cd frontend
+npm install
+```
+
+Copy `frontend/.env.example` to `frontend/.env` and set:
+```
+VITE_API_URL=http://localhost:8001
+```
+
+Then run:
+```bash
+npm run dev
+```
+
+Open the printed local URL (typically `http://localhost:5173`).
+
+---
+
+## ☁️ Deployment
+
+- **Frontend (Netlify):** configured via `netlify.toml` — build base is `frontend/`, command `npm run build`, publish directory `dist`, with an SPA fallback redirect. Set `VITE_API_URL` in the Netlify dashboard's environment variables to point at the deployed backend.
+- **Backend (PythonAnywhere):** run `python manage.py collectstatic --noinput` after any static-file-related change, and reload the web app from the **Web** tab for changes to take effect. Set `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, and `CORS_ALLOWED_ORIGINS` via environment variables rather than hardcoding them.
+
+---
+
+## 🔌 API Reference
 
 ### `POST /api/route-log/`
 
-**Request body:**
+**Request body**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `current_location` | string | ✅ | Driver's current location (e.g. `"Los Angeles, CA"`) |
+| `pickup_location` | string | ✅ | Pickup location |
+| `dropoff_location` | string | ✅ | Drop-off location |
+| `current_cycle_used` | number | optional | Hours already used in the driver's current 70-hour/8-day cycle (default `0`) |
+
+**Example**
+
 ```json
 {
   "current_location": "Los Angeles, CA",
@@ -93,110 +264,63 @@ Every time a limit is hit mid-drive, the simulator doesn't just stop — it inse
 }
 ```
 
-**Response:**
+**Response**
+
 ```json
 {
-  "route": { "...geoJSON route geometry..." },
+  "route": { "type": "LineString", "coordinates": [...] },
   "schedule": [
     {
       "status": "DRIVING",
-      "start_time": "2026-07-18T08:00:00",
-      "end_time": "2026-07-18T13:12:00",
-      "duration_hrs": 5.2,
+      "start_time": "...",
+      "end_time": "...",
+      "duration_hrs": 8.2,
       "description": "Driving"
     }
   ],
-  "images": ["data:image/png;base64,..."],
-  "distance_meters": 1923400,
-  "duration_seconds": 68400,
-  "waypoints": [[34.05, -118.24], [33.45, -112.07], [32.78, -96.80]]
+  "images": [ "..." ],
+  "distance_meters": 1234567,
+  "duration_seconds": 45000,
+  "waypoints": [[lat, lon], [lat, lon], [lat, lon]]
 }
 ```
 
-Duty statuses used: `OFF_DUTY`, `SLEEPER_BERTH`, `DRIVING`, `ON_DUTY_ND` (on-duty, not driving).
+**Error responses** — `400 Bad Request` if any location is missing, can't be geocoded, or a route can't be calculated.
 
 ---
 
-## 🚀 Running it locally
+## 📜 HOS Rules Implemented
 
-### Backend
+The `HOSSimulator` in `core/hos_engine.py` enforces:
 
-```bash
-python -m venv venv
-venv\Scripts\activate          # Windows
-# source venv/bin/activate     # macOS/Linux
-
-pip install -r requirements.txt
-copy .env.example .env         # then edit values if needed
-python manage.py migrate
-python manage.py runserver 8001
-```
-
-### Frontend
-
-```bash
-cd frontend
-copy .env.example .env         # points VITE_API_URL at your backend
-npm install
-npm run dev
-```
-
-Visit the local Vite URL (usually `http://localhost:5173`) — the form will hit your backend at `http://localhost:8001`.
+- ✅ **11-hour driving limit** — max 11 hours of driving after a 10-hour rest
+- ✅ **14-hour shift window** — driving must stop 14 hours after coming on duty, regardless of breaks taken
+- ✅ **30-minute break rule** — required after 8 cumulative hours of driving
+- ✅ **70-hour/8-day cycle limit** — triggers a mandatory 34-hour restart when reached
+- ✅ **10-hour reset** — resets the driving/shift clocks
+- ✅ **34-hour restart** — fully resets the 70-hour cycle
+- ✅ **Fueling stops** — inserted every 1,000 miles
+- ✅ **On-duty time** for pickup/drop-off (1 hour each, added automatically)
 
 ---
 
-## ☁️ Deployment
+## 🐞 Known Limitations / Things to Fix
 
-This is a **split deployment**: static frontend on Netlify, API backend on Render.
-
-| Piece | Where | Config file |
-|---|---|---|
-| Frontend | Netlify | `netlify.toml` (root) |
-| Backend | Render | `render.yaml` (root) |
-
-**Environment variables you need to set:**
-
-| Variable | Where | Value |
-|---|---|---|
-| `VITE_API_URL` | Netlify | Your deployed Render backend URL |
-| `ALLOWED_HOSTS` | Render | Your Render backend domain |
-| `CORS_ALLOWED_ORIGINS` | Render | Your Netlify frontend URL |
-| `SECRET_KEY` | Render | Auto-generated by `render.yaml` |
-
-The two sides need each other's URLs — deploy the backend first, grab its URL for Netlify's `VITE_API_URL`, then take the Netlify URL back to Render's `CORS_ALLOWED_ORIGINS`.
+- Geocoding/routing depend on free public APIs (Nominatim, OSRM) with rate limits — not suited for high-volume production use as-is
+- No authentication on the API endpoint currently
+- SQLite is used as the database — fine for this scale, but a managed Postgres instance would be preferable for a production deployment
 
 ---
 
-## 🛠️ Tech Stack
+## 🤝 Contributing
 
-- **Backend:** Django 5.2, Django REST Framework, django-cors-headers, Pillow, Gunicorn, WhiteNoise
-- **Frontend:** React 18, Vite, Axios, Leaflet (map rendering)
-- **External APIs:** OpenStreetMap Nominatim (geocoding), OSRM (routing)
-- **Hosting:** Netlify (frontend), Render (backend)
+1. Fork the repo
+2. Create a feature branch (`git checkout -b feature/your-feature`)
+3. Commit your changes
+4. Push and open a pull request
 
 ---
 
-## 📂 Project structure
-spotter/
-├── backend/            # Django project config (settings, urls, wsgi/asgi)
-├── core/                # Main Django app
-│   ├── hos_engine.py     # HOS rules simulator
-│   ├── log_drawer.py     # ELD log image renderer
-│   ├── services.py        # Geocoding + routing API calls
-│   ├── views.py            # API endpoint
-│   └── assets/              # Blank paper log template
-├── frontend/            # React + Vite app
-│   └── src/
-│       ├── App.jsx         # Main UI + form logic
-│       └── components/      # Map component
-├── manage.py
-├── requirements.txt
-├── netlify.toml
-└── render.yaml
----
+## 📄 License
 
-<div align="center">
-
-Built as part of a technical assessment.
-
-</div>
+MIT
